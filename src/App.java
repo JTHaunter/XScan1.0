@@ -9,9 +9,16 @@ import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -46,18 +53,25 @@ public class App extends JFrame {
     private final List<File> screenshots = new ArrayList<File>();
     private final JPanel previewPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
     private final JTextArea listingText = new JTextArea(9, 36);
+    private final JTextArea productDescription = new JTextArea(3, 24);
+    private final JTextField listingUrl = new JTextField();
+    private final JTextField itemTitle = new JTextField();
+    private final JTextField sellerName = new JTextField();
     private final JTextField askingPrice = new JTextField();
-    private final JTextField typicalPrice = new JTextField();
+    private final JTextField itemCondition = new JTextField();
     private final JTextField feedbackPercent = new JTextField();
     private final JTextField feedbackCount = new JTextField();
     private final JLabel imageCount = new JLabel("No screenshots added");
     private final JLabel ocrStatus = new JLabel("Images are processed on this computer.");
+    private final JLabel listingUrlStatus = new JLabel("URL lookup imports eBay listing details; it does not inspect photos with visual AI.");
+    private final JTextArea marketStatus = new JTextArea("Comparable prices will be researched when you check.", 2, 24);
     private final JLabel verdictLabel = new JLabel("Waiting for listing details");
     private final JLabel scoreLabel = new JLabel("--");
     private final JPanel verdictCard = card();
     private final JPanel signalList = new JPanel();
     private final JButton analyzeButton = primaryButton("Check listing");
     private final JButton addImagesButton = primaryButton("+  Add screenshots");
+    private final JButton fetchListingButton = primaryButton("Get listing details");
 
     public App() {
         super("Listing Lens");
@@ -71,6 +85,7 @@ public class App extends JFrame {
         getContentPane().add(buildWorkspace(), BorderLayout.CENTER);
         analyzeButton.addActionListener(this::analyzeListing);
         addImagesButton.addActionListener(event -> chooseScreenshots());
+        fetchListingButton.addActionListener(event -> fetchListingFromUrl());
     }
 
     private JPanel buildSidebar() {
@@ -101,13 +116,13 @@ public class App extends JFrame {
         JLabel noteTitle = new JLabel("PRIVATE BY DESIGN");
         noteTitle.setFont(new Font("SansSerif", Font.BOLD, 10));
         noteTitle.setForeground(new Color(153, 183, 255));
-        JLabel noteBody = new JLabel("<html>Screenshots stay on your<br>device. Nothing is uploaded.</html>");
+        JLabel noteBody = new JLabel("<html>Screenshots stay on your device.<br>The title is sent to eBay only<br>when you request price research.</html>");
         noteBody.setFont(new Font("SansSerif", Font.PLAIN, 12));
         noteBody.setForeground(new Color(214, 223, 236));
         noteBody.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
         note.add(noteTitle);
         note.add(noteBody);
-        note.setMaximumSize(new Dimension(Integer.MAX_VALUE, 82));
+        note.setMaximumSize(new Dimension(Integer.MAX_VALUE, 100));
         sidebar.add(Box.createVerticalGlue());
         sidebar.add(note);
         return sidebar;
@@ -148,6 +163,35 @@ public class App extends JFrame {
         heading.add(titleBlock, BorderLayout.WEST);
         workspace.add(heading);
 
+        JPanel urlCard = card();
+        urlCard.setLayout(new BorderLayout(12, 8));
+        urlCard.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LINE),
+                BorderFactory.createEmptyBorder(13, 16, 13, 16)));
+        JPanel urlLabels = new JPanel();
+        urlLabels.setOpaque(false);
+        urlLabels.setLayout(new BoxLayout(urlLabels, BoxLayout.Y_AXIS));
+        urlLabels.add(label("eBay listing URL (optional)", 13, INK, Font.BOLD));
+        urlLabels.add(Box.createVerticalStrut(3));
+        urlLabels.add(label("Import seller and seller-listed condition with your eBay API credentials.", 10, MUTED, Font.PLAIN));
+        urlCard.add(urlLabels, BorderLayout.NORTH);
+        listingUrl.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        listingUrl.setToolTipText("Paste an eBay listing URL to look up its current listing details.");
+        listingUrl.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LINE),
+                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+        JPanel urlInputRow = new JPanel(new BorderLayout(10, 0));
+        urlInputRow.setOpaque(false);
+        urlInputRow.add(listingUrl, BorderLayout.CENTER);
+        urlInputRow.add(fetchListingButton, BorderLayout.EAST);
+        urlCard.add(urlInputRow, BorderLayout.CENTER);
+        listingUrlStatus.setFont(new Font("SansSerif", Font.PLAIN, 10));
+        listingUrlStatus.setForeground(MUTED);
+        urlCard.add(listingUrlStatus, BorderLayout.SOUTH);
+        urlCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 112));
+        workspace.add(urlCard);
+        workspace.add(Box.createVerticalStrut(14));
+
         JPanel uploadCard = card();
         uploadCard.setLayout(new BorderLayout(12, 10));
         uploadCard.setBorder(BorderFactory.createCompoundBorder(
@@ -160,7 +204,7 @@ public class App extends JFrame {
         uploadLabels.setLayout(new BoxLayout(uploadLabels, BoxLayout.Y_AXIS));
         uploadLabels.add(label("Listing screenshots", 15, INK, Font.BOLD));
         uploadLabels.add(Box.createVerticalStrut(4));
-        uploadLabels.add(label("Upload one or more images. Add the listing text below if OCR is unavailable.", 12, MUTED, Font.PLAIN));
+        uploadLabels.add(label("Local OCR reads listing text; product photos are not visually judged for wear or damage.", 12, MUTED, Font.PLAIN));
         uploadTop.add(uploadLabels, BorderLayout.WEST);
         uploadTop.add(addImagesButton, BorderLayout.EAST);
         uploadCard.add(uploadTop, BorderLayout.NORTH);
@@ -189,9 +233,9 @@ public class App extends JFrame {
 
         JPanel columns = new JPanel(new java.awt.GridLayout(1, 2, 16, 0));
         columns.setOpaque(false);
-        columns.setPreferredSize(new Dimension(900, 400));
-        columns.setMinimumSize(new Dimension(700, 360));
-        columns.setMaximumSize(new Dimension(Integer.MAX_VALUE, 490));
+        columns.setPreferredSize(new Dimension(900, 620));
+        columns.setMinimumSize(new Dimension(700, 580));
+        columns.setMaximumSize(new Dimension(Integer.MAX_VALUE, 720));
         columns.add(buildTextCard());
         columns.add(buildEvidenceCard());
         workspace.add(columns);
@@ -217,9 +261,9 @@ public class App extends JFrame {
         JPanel heading = new JPanel();
         heading.setOpaque(false);
         heading.setLayout(new BoxLayout(heading, BoxLayout.Y_AXIS));
-        heading.add(label("Listing text", 15, INK, Font.BOLD));
+        heading.add(label("Screenshot text", 15, INK, Font.BOLD));
         heading.add(Box.createVerticalStrut(5));
-        heading.add(label("Review or edit the text extracted from your screenshots.", 11, MUTED, Font.PLAIN));
+        heading.add(label("Raw local OCR. Review or paste text if OCR misses anything.", 11, MUTED, Font.PLAIN));
         panel.add(heading, BorderLayout.NORTH);
 
         listingText.setFont(new Font("SansSerif", Font.PLAIN, 13));
@@ -241,18 +285,47 @@ public class App extends JFrame {
                 BorderFactory.createLineBorder(LINE),
                 BorderFactory.createEmptyBorder(18, 18, 16, 18)));
 
-        panel.add(label("Extra details (optional)", 15, INK, Font.BOLD));
+        panel.add(label("Listing details", 15, INK, Font.BOLD));
         panel.add(Box.createVerticalStrut(4));
-        panel.add(label("These details help put the listing in context.", 11, MUTED, Font.PLAIN));
-        panel.add(Box.createVerticalStrut(15));
+        panel.add(label("Detected from screenshots or imported from the eBay URL.", 11, MUTED, Font.PLAIN));
+        panel.add(Box.createVerticalStrut(12));
+        panel.add(fieldRow("Product title", itemTitle, "Automatically detected; edit if incorrect"));
+        panel.add(Box.createVerticalStrut(8));
+        panel.add(fieldRow("Seller name", sellerName, "Detected from screenshot or eBay listing"));
+        panel.add(Box.createVerticalStrut(8));
         panel.add(fieldRow("Listing price", askingPrice, "e.g. 120"));
-        panel.add(Box.createVerticalStrut(10));
-        panel.add(fieldRow("Typical price", typicalPrice, "e.g. 300"));
-        panel.add(Box.createVerticalStrut(10));
+        panel.add(Box.createVerticalStrut(8));
+        panel.add(fieldRow("Condition", itemCondition, "eBay-reported or OCR text; not visually verified"));
+        panel.add(Box.createVerticalStrut(8));
+        panel.add(label("Product description", 11, INK, Font.BOLD));
+        panel.add(Box.createVerticalStrut(4));
+        productDescription.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        productDescription.setForeground(INK);
+        productDescription.setLineWrap(true);
+        productDescription.setWrapStyleWord(true);
+        productDescription.setBorder(BorderFactory.createEmptyBorder(7, 9, 7, 9));
+        JScrollPane descriptionScroll = new JScrollPane(productDescription);
+        descriptionScroll.setBorder(BorderFactory.createLineBorder(LINE));
+        descriptionScroll.setAlignmentX(LEFT_ALIGNMENT);
+        descriptionScroll.setPreferredSize(new Dimension(200, 74));
+        descriptionScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 74));
+        panel.add(descriptionScroll);
+        panel.add(Box.createVerticalStrut(8));
         panel.add(fieldRow("Seller positive feedback", feedbackPercent, "e.g. 98.5%"));
-        panel.add(Box.createVerticalStrut(10));
+        panel.add(Box.createVerticalStrut(8));
         panel.add(fieldRow("Seller feedback count", feedbackCount, "e.g. 240"));
-        panel.add(Box.createVerticalStrut(15));
+        panel.add(Box.createVerticalStrut(8));
+        marketStatus.setEditable(false);
+        marketStatus.setLineWrap(true);
+        marketStatus.setWrapStyleWord(true);
+        marketStatus.setOpaque(false);
+        marketStatus.setBorder(BorderFactory.createEmptyBorder());
+        marketStatus.setFont(new Font("SansSerif", Font.PLAIN, 10));
+        marketStatus.setForeground(MUTED);
+        marketStatus.setAlignmentX(LEFT_ALIGNMENT);
+        marketStatus.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        panel.add(marketStatus);
+        panel.add(Box.createVerticalStrut(10));
         analyzeButton.setAlignmentX(LEFT_ALIGNMENT);
         analyzeButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         panel.add(analyzeButton);
@@ -296,7 +369,7 @@ public class App extends JFrame {
         input.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(LINE),
                 BorderFactory.createEmptyBorder(7, 9, 7, 9)));
-        input.setPreferredSize(new Dimension(132, 32));
+        input.setPreferredSize(new Dimension(input == itemTitle || input == sellerName ? 185 : 132, 32));
         row.add(label, BorderLayout.CENTER);
         row.add(input, BorderLayout.EAST);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
@@ -321,6 +394,14 @@ public class App extends JFrame {
             return;
         }
         listingText.setText("");
+        itemTitle.setText("");
+        sellerName.setText("");
+        askingPrice.setText("");
+        itemCondition.setText("");
+        productDescription.setText("");
+        feedbackPercent.setText("");
+        feedbackCount.setText("");
+        marketStatus.setText("Comparable prices will be researched when you check.");
         verdictLabel.setText("Waiting for listing details");
         scoreLabel.setText("--");
         scoreLabel.setForeground(INK);
@@ -330,6 +411,7 @@ public class App extends JFrame {
         showSignals(waiting);
         ocrStatus.setText("Reading screenshots locally...");
         addImagesButton.setEnabled(false);
+        fetchListingButton.setEnabled(false);
         analyzeButton.setEnabled(false);
 
         final List<File> filesToRead = new ArrayList<File>(screenshots);
@@ -345,6 +427,7 @@ public class App extends JFrame {
                     OcrResult result = get();
                     listingText.setText(result.text);
                     listingText.setCaretPosition(0);
+                    populateDetectedFields(result.text);
                     ocrStatus.setText(result.status);
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
@@ -355,6 +438,7 @@ public class App extends JFrame {
                     ocrStatus.setText("OCR failed: " + (message == null ? "unknown error" : message));
                 } finally {
                     addImagesButton.setEnabled(true);
+                    fetchListingButton.setEnabled(true);
                     analyzeButton.setEnabled(true);
                 }
             }
@@ -384,6 +468,235 @@ public class App extends JFrame {
         imageCount.setText(screenshots.size() + (screenshots.size() == 1 ? " screenshot added" : " screenshots added"));
         previewPanel.revalidate();
         previewPanel.repaint();
+    }
+
+    private void fetchListingFromUrl() {
+        String input = listingUrl.getText().trim();
+        final String itemId;
+        try {
+            itemId = extractEbayItemId(input);
+        } catch (IllegalArgumentException exception) {
+            listingUrlStatus.setText(exception.getMessage());
+            return;
+        }
+        String clientId = System.getenv("EBAY_CLIENT_ID");
+        String clientSecret = System.getenv("EBAY_CLIENT_SECRET");
+        if (clientId == null || clientId.trim().isEmpty()
+                || clientSecret == null || clientSecret.trim().isEmpty()) {
+            listingUrlStatus.setText("Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET to import listing details.");
+            return;
+        }
+
+        listingUrlStatus.setText("Loading listing details from eBay...");
+        fetchListingButton.setEnabled(false);
+        addImagesButton.setEnabled(false);
+        analyzeButton.setEnabled(false);
+        fetchListingButton.setEnabled(false);
+        addImagesButton.setEnabled(false);
+        new SwingWorker<ListingDetails, Void>() {
+            @Override
+            protected ListingDetails doInBackground() throws Exception {
+                return fetchEbayListing(itemId);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    ListingDetails details = get();
+                    if (!details.title.isEmpty()) {
+                        itemTitle.setText(details.title);
+                    }
+                    if (!details.seller.isEmpty()) {
+                        sellerName.setText(details.seller);
+                    }
+                    if (!details.price.isEmpty()) {
+                        askingPrice.setText(details.price);
+                    }
+                    if (!details.condition.isEmpty()) {
+                        itemCondition.setText(details.condition);
+                    }
+                    if (!details.description.isEmpty()) {
+                        productDescription.setText(details.description);
+                    }
+                    if (!details.feedbackPercent.isEmpty()) {
+                        feedbackPercent.setText(details.feedbackPercent);
+                    }
+                    if (!details.feedbackCount.isEmpty()) {
+                        feedbackCount.setText(details.feedbackCount);
+                    }
+                    listingUrlStatus.setText("Imported listing metadata from eBay. Condition is seller-reported, not image-verified.");
+                    if (details.title.isEmpty() || details.seller.isEmpty() || details.price.isEmpty()
+                            || details.condition.isEmpty()) {
+                        listingUrlStatus.setText("Some listing details were not available from eBay; add screenshots or fill them in.");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    listingUrlStatus.setText("eBay listing import was interrupted.");
+                } catch (java.util.concurrent.ExecutionException exception) {
+                    Throwable cause = exception.getCause();
+                    String message = cause == null ? exception.getMessage() : cause.getMessage();
+                    listingUrlStatus.setText("eBay listing import failed: " + safeStatusText(message));
+                } finally {
+                    fetchListingButton.setEnabled(true);
+                    addImagesButton.setEnabled(true);
+                    analyzeButton.setEnabled(true);
+                }
+            }
+        }.execute();
+    }
+
+    private String extractEbayItemId(String input) {
+        if (input.isEmpty()) {
+            throw new IllegalArgumentException("Paste an eBay listing URL first.");
+        }
+        final URI uri;
+        try {
+            uri = URI.create(input);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Enter a valid eBay listing URL.");
+        }
+        String host = uri.getHost();
+        if (host == null || uri.getUserInfo() != null
+                || !(host.equalsIgnoreCase("ebay.com") || host.toLowerCase(Locale.ROOT).endsWith(".ebay.com")
+                        || host.equalsIgnoreCase("ebay.ca") || host.toLowerCase(Locale.ROOT).endsWith(".ebay.ca")
+                        || host.equalsIgnoreCase("ebay.co.uk") || host.toLowerCase(Locale.ROOT).endsWith(".ebay.co.uk")
+                        || host.equalsIgnoreCase("ebay.com.au") || host.toLowerCase(Locale.ROOT).endsWith(".ebay.com.au")
+                        || host.equalsIgnoreCase("ebay.de") || host.toLowerCase(Locale.ROOT).endsWith(".ebay.de"))) {
+            throw new IllegalArgumentException("Only eBay listing URLs are supported.");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) {
+            throw new IllegalArgumentException("The eBay URL must start with http:// or https://.");
+        }
+        Matcher pathId = Pattern.compile("(?:^|/)itm/(?:[^/]+/)?(\\d{9,14})(?:[/?#]|$)")
+                .matcher(uri.getPath() == null ? "" : uri.getPath());
+        if (pathId.find()) {
+            return pathId.group(1);
+        }
+        Matcher queryId = Pattern.compile("(?:^|&)item=(\\d{9,14})(?:&|$)")
+                .matcher(uri.getQuery() == null ? "" : uri.getQuery());
+        if (queryId.find()) {
+            return queryId.group(1);
+        }
+        throw new IllegalArgumentException("Could not find an eBay item number in that URL.");
+    }
+
+    private ListingDetails fetchEbayListing(String itemId) throws IOException {
+        String marketplace = System.getenv("EBAY_MARKETPLACE_ID");
+        if (marketplace == null || marketplace.trim().isEmpty()) {
+            marketplace = "EBAY_US";
+        }
+        String accessToken = requestEbayAccessToken();
+        String endpoint = "https://api.ebay.com/buy/browse/v1/item/" + itemId;
+        HttpURLConnection connection = (HttpURLConnection) URI.create(endpoint).toURL().openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(20000);
+        connection.setRequestProperty("Authorization", "Bearer " + accessToken);
+        connection.setRequestProperty("X-EBAY-C-MARKETPLACE-ID", marketplace.trim());
+        connection.setRequestProperty("Accept", "application/json");
+        try {
+            int status = connection.getResponseCode();
+            String response = readResponse(connection, status);
+            if (status < 200 || status >= 300) {
+                throw new IOException("Browse API returned HTTP " + status + ": " + safeStatusText(response));
+            }
+            return parseListingDetails(response);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private ListingDetails parseListingDetails(String json) {
+        String title = jsonStringField(json, "title");
+        String condition = jsonStringField(json, "condition");
+        String shortDescription = stripHtml(jsonStringField(json, "shortDescription"));
+        String description = shortDescription;
+        if (description.isEmpty()) {
+            description = stripHtml(jsonStringField(json, "description"));
+        }
+        String price = "";
+        String currency = "";
+        String priceObject = jsonObjectField(json, "price");
+        if (!priceObject.isEmpty()) {
+            String amount = jsonStringField(priceObject, "value");
+            currency = jsonStringField(priceObject, "currency");
+            if (!amount.isEmpty()) {
+                price = currency.isEmpty() ? amount : currency + " " + amount;
+            }
+        }
+        String sellerObject = jsonObjectField(json, "seller");
+        String seller = jsonStringField(sellerObject, "username");
+        String feedbackPercent = jsonStringField(sellerObject, "feedbackPercentage");
+        String feedbackCount = jsonValueField(sellerObject, "feedbackScore");
+        return new ListingDetails(title, price, condition, seller, description, feedbackPercent, feedbackCount);
+    }
+
+    private String stripHtml(String text) {
+        return text.replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?i)<br\\s*/?>|</p>|</div>|</li>", "\n")
+                .replaceAll("<[^>]+>", " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll(" *\\n *", "\n")
+                .trim();
+    }
+
+    private String jsonStringField(String json, String key) {
+        return jsonValueField(json, key);
+    }
+
+    private String jsonValueField(String json, String key) {
+        if (json == null || json.isEmpty()) {
+            return "";
+        }
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(key)
+                + "\"\\s*:\\s*(?:\"((?:\\\\.|[^\"\\\\])*)\"|([0-9]+(?:\\.[0-9]+)?))");
+        Matcher matcher = pattern.matcher(json);
+        if (!matcher.find()) {
+            return "";
+        }
+        String value = matcher.group(1) == null ? matcher.group(2) : matcher.group(1);
+        return unescapeJson(value).trim();
+    }
+
+    private String jsonObjectField(String json, String key) {
+        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\{").matcher(json);
+        if (!matcher.find()) {
+            return "";
+        }
+        int start = matcher.end() - 1;
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start; i < json.length(); i++) {
+            char current = json.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (current == '\\') {
+                    escaped = true;
+                } else if (current == '"') {
+                    inString = false;
+                }
+            } else if (current == '"') {
+                inString = true;
+            } else if (current == '{') {
+                depth++;
+            } else if (current == '}' && --depth == 0) {
+                return json.substring(start, i + 1);
+            }
+        }
+        return "";
+    }
+
+    private String unescapeJson(String value) {
+        return value.replace("\\\"", "\"").replace("\\\\", "\\")
+                .replace("\\/", "/").replace("\\n", "\n").replace("\\r", "\r")
+                .replace("\\t", "\t").replace("\\b", "\b").replace("\\f", "\f");
     }
 
     private OcrResult extractText(List<File> files) {
@@ -439,11 +752,12 @@ public class App extends JFrame {
     }
 
     private void analyzeListing(ActionEvent event) {
+        populateDetectedFields(listingText.getText());
         String text = listingText.getText().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
-        List<Signal> signals = new ArrayList<Signal>();
-        int risk = 0;
         boolean hasEvidence = !text.isEmpty()
+                || !itemTitle.getText().trim().isEmpty()
                 || !askingPrice.getText().trim().isEmpty()
+                || !itemCondition.getText().trim().isEmpty()
                 || !feedbackPercent.getText().trim().isEmpty()
                 || !feedbackCount.getText().trim().isEmpty();
         if (!hasEvidence) {
@@ -458,23 +772,90 @@ public class App extends JFrame {
         }
 
         Double ask = parseAmount(askingPrice.getText());
-        Double typical = parseAmount(typicalPrice.getText());
         Double percent = parseAmount(feedbackPercent.getText());
         Double count = parseAmount(feedbackCount.getText());
         if (hasInvalidNumber(askingPrice.getText(), ask)
-                || hasInvalidNumber(typicalPrice.getText(), typical)
                 || hasInvalidNumber(feedbackPercent.getText(), percent)
                 || hasInvalidNumber(feedbackCount.getText(), count)
                 || (ask != null && ask < 0)
-                || (typical != null && typical < 0)
                 || (percent != null && (percent < 0 || percent > 100))
                 || (count != null && count < 0)) {
             JOptionPane.showMessageDialog(this,
-                    "Enter prices and feedback as non-negative numbers. Positive feedback must be between 0 and 100%.",
+                    "Enter a non-negative listing price and seller feedback. Positive feedback must be between 0 and 100%.",
                     "Check the entered details", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
+        String checkText = (text + "\n" + productDescription.getText().trim().toLowerCase(Locale.ROOT))
+                .replaceAll("\\s+", " ");
+        String title = itemTitle.getText().trim();
+        if (title.isEmpty()) {
+            marketStatus.setText("Could not detect a product title. Enter one to research comparable prices.");
+            showAssessment(checkText, ask, percent, count, null);
+            return;
+        }
+
+        String clientId = System.getenv("EBAY_CLIENT_ID");
+        String clientSecret = System.getenv("EBAY_CLIENT_SECRET");
+        if (clientId == null || clientId.trim().isEmpty()
+                || clientSecret == null || clientSecret.trim().isEmpty()) {
+            marketStatus.setText("Price research not configured. Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET.");
+            showAssessment(checkText, ask, percent, count, null);
+            return;
+        }
+
+        analyzeButton.setEnabled(false);
+        marketStatus.setText("Searching eBay for active, fixed-price comparables...");
+        final String lookupTitle = title;
+        final String condition = itemCondition.getText().trim();
+        final String marketplace = System.getenv("EBAY_MARKETPLACE_ID");
+        new SwingWorker<ComparableResult, Void>() {
+            @Override
+            protected ComparableResult doInBackground() throws Exception {
+                return researchComparablePrices(lookupTitle, condition, marketplace);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    ComparableResult result = get();
+                    if (result.count == 0) {
+                        marketStatus.setText(result.conditionMatched
+                                ? "No same-condition comparable listings found. No price comparison added."
+                                : "No active comparable listings returned. No price comparison added.");
+                        showAssessment(checkText, ask, percent, count, null);
+                    } else if (!result.conditionMatched) {
+                        marketStatus.setText("Condition not detected; median " + result.currency + " "
+                                + formatPrice(result.median) + " across " + result.count
+                                + " active listings (mixed conditions; not scored).");
+                        showAssessment(checkText, ask, percent, count, null);
+                    } else {
+                        marketStatus.setText("eBay active listings: median " + result.currency + " "
+                                + formatPrice(result.median) + " across " + result.count
+                                + " comparable item(s); condition-matched.");
+                        showAssessment(checkText, ask, percent, count, result.median);
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    marketStatus.setText("Price research was interrupted.");
+                    showAssessment(checkText, ask, percent, count, null);
+                } catch (java.util.concurrent.ExecutionException exception) {
+                    Throwable cause = exception.getCause();
+                    String message = cause == null ? exception.getMessage() : cause.getMessage();
+                    marketStatus.setText("eBay price research failed: " + safeStatusText(message));
+                    showAssessment(checkText, ask, percent, count, null);
+                } finally {
+                    analyzeButton.setEnabled(true);
+                    fetchListingButton.setEnabled(true);
+                    addImagesButton.setEnabled(true);
+                }
+            }
+        }.execute();
+    }
+
+    private void showAssessment(String text, Double ask, Double percent, Double count, Double typical) {
+        List<Signal> signals = new ArrayList<Signal>();
+        int risk = 0;
         if (containsAny(text, "pay outside ebay", "outside of ebay", "off ebay", "outside ebay",
                 "contact me directly", "message me directly", "text me to buy", "email me to buy")) {
             risk += addSignal(signals, "Payment or contact is being moved off eBay.", 30, true);
@@ -491,12 +872,25 @@ public class App extends JFrame {
             risk += addSignal(signals, "A non-eBay link appears in the listing text. Avoid signing in or paying through it.", 25, true);
         }
 
+        String condition = itemCondition.getText().trim();
+        String conditionType = classifyCondition(condition);
+        if (conditionType.equals("PARTS")) {
+            risk += addSignal(signals, "The item is listed for parts or as not working; confirm the defect and what is included.", 20, true);
+        }
+        if (containsAny(text, "brand new", "factory sealed", "never used", "new with tags")
+                && containsAny(text, "used", "pre-owned", "preowned", "worn", "scratches", "damaged", "for parts")) {
+            risk += addSignal(signals, "The description contains conflicting new and used/damage condition claims.", 15, true);
+        }
+        if (containsAny(text, "missing parts", "does not turn on", "won't turn on", "not tested", "untested")) {
+            risk += addSignal(signals, "The description mentions missing parts, an untested item, or a possible functional defect.", 15, true);
+        }
+
         if (ask != null && typical != null && typical > 0) {
             double ratio = ask / typical;
             if (ratio < 0.4) {
-                risk += addSignal(signals, "The entered price is less than 40% of your typical-price estimate.", 30, true);
+                risk += addSignal(signals, "The listing price is less than 40% of the eBay comparable-listing median.", 30, true);
             } else if (ratio < 0.65) {
-                risk += addSignal(signals, "The entered price is notably below your typical-price estimate.", 15, false);
+                risk += addSignal(signals, "The listing price is notably below the eBay comparable-listing median.", 15, false);
             }
         }
 
@@ -530,6 +924,405 @@ public class App extends JFrame {
             setVerdictStyle(new Color(235, 248, 242));
         }
         showSignals(signals);
+    }
+
+    private void populateDetectedFields(String rawText) {
+        if (rawText == null || rawText.trim().isEmpty()) {
+            return;
+        }
+        if (itemTitle.getText().trim().isEmpty()) {
+            String title = detectTitle(rawText);
+            if (!title.isEmpty()) {
+                itemTitle.setText(title);
+            }
+        }
+        if (sellerName.getText().trim().isEmpty()) {
+            String seller = detectSellerName(rawText);
+            if (!seller.isEmpty()) {
+                sellerName.setText(seller);
+            }
+        }
+        if (feedbackPercent.getText().trim().isEmpty()) {
+            String feedback = detectSellerFeedbackPercent(rawText);
+            if (!feedback.isEmpty()) {
+                feedbackPercent.setText(feedback);
+            }
+        }
+        if (feedbackCount.getText().trim().isEmpty()) {
+            String feedback = detectSellerFeedbackCount(rawText);
+            if (!feedback.isEmpty()) {
+                feedbackCount.setText(feedback);
+            }
+        }
+        if (askingPrice.getText().trim().isEmpty()) {
+            Double price = detectListingPrice(rawText);
+            if (price != null) {
+                askingPrice.setText(formatPrice(price));
+            }
+        }
+        if (itemCondition.getText().trim().isEmpty()) {
+            String condition = detectCondition(rawText);
+            if (!condition.isEmpty()) {
+                itemCondition.setText(condition);
+            }
+        }
+        if (productDescription.getText().trim().isEmpty()) {
+            String description = detectDescription(rawText);
+            if (!description.isEmpty()) {
+                productDescription.setText(description);
+            }
+        }
+    }
+
+    private String detectSellerName(String rawText) {
+        Matcher matcher = Pattern.compile("(?im)^\\s*(?:seller(?:\\s+name)?\\s*:|sold\\s+by\\s*:?)\\s*([^\\r\\n(]{2,60})")
+                .matcher(rawText);
+        if (matcher.find()) {
+            return matcher.group(1).trim().replaceAll("\\s{2,}", " ");
+        }
+        matcher = Pattern.compile("(?im)^\\s*([^\\r\\n]{2,50})\\s*\\((?:\\d+(?:\\.\\d+)?%|\\d+\\s*(?:feedback|ratings?))\\)")
+                .matcher(rawText);
+        if (matcher.find()) {
+            String candidate = matcher.group(1).trim();
+            if (!containsAny(candidate.toLowerCase(Locale.ROOT), "positive", "seller", "feedback", "ebay")) {
+                return candidate;
+            }
+        }
+        return "";
+    }
+
+    private String detectSellerFeedbackPercent(String rawText) {
+        Matcher lines = Pattern.compile("(?im)^([^\\r\\n]*\\d{1,3}(?:\\.\\d+)?%[^\\r\\n]*)$").matcher(rawText);
+        while (lines.find()) {
+            String line = lines.group(1).toLowerCase(Locale.ROOT);
+            if (!containsAny(line, "seller", "positive feedback", "feedback", "positive rating")) {
+                continue;
+            }
+            Matcher percent = Pattern.compile("(\\d{1,3}(?:\\.\\d+)?)\\s*%").matcher(line);
+            if (percent.find()) {
+                return percent.group(1);
+            }
+        }
+        return "";
+    }
+
+    private String detectSellerFeedbackCount(String rawText) {
+        Matcher matcher = Pattern.compile("(?i)(\\d[\\d,]*)\\s*(?:feedback|ratings?)\\b").matcher(rawText);
+        return matcher.find() ? matcher.group(1).replace(",", "") : "";
+    }
+
+    private String detectDescription(String rawText) {
+        String title = detectTitle(rawText);
+        StringBuilder description = new StringBuilder();
+        String[] lines = rawText.split("\\r?\\n");
+        for (String line : lines) {
+            String candidate = line.trim().replaceAll("\\s+", " ");
+            if (candidate.length() < 12 || candidate.length() > 350) {
+                continue;
+            }
+            String lower = candidate.toLowerCase(Locale.ROOT);
+            if (candidate.equalsIgnoreCase(title)
+                    || candidate.matches("(?i).*(?:[$£€]\\s*\\d|\\b\\d{1,2}%\\s+off\\b).*")
+                    || containsAny(lower, "seller:", "sold by", "condition:", "item number",
+                            "add to cart", "buy it now", "make offer", "watchlist",
+                            "shipping", "delivery", "returns accepted", "see details", "seller details",
+                            "shop by", "all categories", "search ebay")) {
+                continue;
+            }
+            if (description.length() > 0) {
+                description.append('\n');
+            }
+            description.append(candidate);
+            if (description.length() >= 1600) {
+                break;
+            }
+        }
+        return description.toString().trim();
+    }
+
+    private String detectTitle(String rawText) {
+        String[] lines = rawText.split("\\r?\\n");
+        String[] ignored = { "ebay", "shop by", "search", "categories", "delivery", "shipping",
+                "returns", "seller", "feedback", "watchlist", "add to cart", "buy it now",
+                "make offer", "condition", "item number", "see details", "sponsored" };
+        for (String line : lines) {
+            String candidate = line.trim().replaceAll("\\s+", " ");
+            if (candidate.length() < 8 || candidate.length() > 140
+                    || candidate.replaceAll("[^A-Za-z0-9]", "").length() < 5
+                    || candidate.matches(".*\\$\\s*\\d.*")) {
+                continue;
+            }
+            String lower = candidate.toLowerCase(Locale.ROOT);
+            if (containsAny(lower, ignored)) {
+                continue;
+            }
+            if (candidate.split("\\s+").length >= 2) {
+                return candidate;
+            }
+        }
+        return "";
+    }
+
+    private Double detectListingPrice(String rawText) {
+        Matcher matcher = Pattern.compile("(?i)(?:US\\s*\\$|CA\\s*\\$|AU\\s*\\$|[$£€])\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)").matcher(rawText);
+        while (matcher.find()) {
+            int lineStart = rawText.lastIndexOf('\n', matcher.start());
+            int lineEnd = rawText.indexOf('\n', matcher.end());
+            String line = rawText.substring(lineStart + 1, lineEnd < 0 ? rawText.length() : lineEnd)
+                    .toLowerCase(Locale.ROOT);
+            if (containsAny(line, "shipping", "postage", "handling", "was $", "save $", "starting bid")) {
+                continue;
+            }
+            String amountText = matcher.group(1).replace(",", "");
+            try {
+                double amount = Double.parseDouble(amountText);
+                if (amount > 0) {
+                    return amount;
+                }
+            } catch (NumberFormatException exception) {
+                // Continue in case another price in the OCR text is valid.
+            }
+        }
+        return null;
+    }
+
+    private String detectCondition(String rawText) {
+        String lower = rawText.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        Matcher labeled = Pattern.compile("(?i)(?:^|\\n)\\s*condition\\s*:?\\s*(for parts or not working|parts only|manufacturer refurbished|seller refurbished|refurbished|new with tags|new without tags|brand new|open box|pre-owned|preowned|like new|very good|excellent|acceptable|good|used|new)")
+                .matcher(rawText);
+        if (labeled.find()) {
+            return labeled.group(1).toLowerCase(Locale.ROOT);
+        }
+        String[] conditions = { "for parts or not working", "parts only", "not working",
+                "manufacturer refurbished", "seller refurbished", "refurbished",
+                "open box", "new with tags", "new without tags", "brand new",
+                "pre-owned", "preowned", "like new", "very good", "excellent",
+                "acceptable", "used", "good", "new" };
+        int firstIndex = Integer.MAX_VALUE;
+        String detected = "";
+        for (String condition : conditions) {
+            int index = lower.indexOf(condition);
+            if (index >= 0 && index < firstIndex) {
+                firstIndex = index;
+                detected = condition;
+            }
+        }
+        return detected;
+    }
+
+    private String classifyCondition(String condition) {
+        String lower = condition.toLowerCase(Locale.ROOT);
+        if (containsAny(lower, "parts", "not working", "for repair")) {
+            return "PARTS";
+        }
+        if (containsAny(lower, "refurbished", "refurb")) {
+            return "REFURBISHED";
+        }
+        if (containsAny(lower, "open box", "open-box")) {
+            return "OPEN_BOX";
+        }
+        if (containsAny(lower, "used", "pre-owned", "preowned", "like new", "very good", "excellent", "good", "acceptable",
+                "worn", "scratches", "damaged")) {
+            return "USED";
+        }
+        if (containsAny(lower, "new", "sealed", "unopened")) {
+            return "NEW";
+        }
+        return "";
+    }
+
+    private String formatPrice(double price) {
+        return String.format(Locale.US, "%.2f", price);
+    }
+
+    private String safeStatusText(String message) {
+        if (message == null || message.trim().isEmpty()) {
+            return "unknown error";
+        }
+        String cleaned = message.replaceAll("[\\r\\n\\t]+", " ").trim();
+        return cleaned.length() > 180 ? cleaned.substring(0, 180) + "..." : cleaned;
+    }
+
+    private ComparableResult researchComparablePrices(String title, String listingCondition, String marketplace)
+            throws IOException {
+        return searchComparablePrices(requestEbayAccessToken(), title, listingCondition, marketplace);
+    }
+
+    private String requestEbayAccessToken() throws IOException {
+        String clientId = System.getenv("EBAY_CLIENT_ID");
+        String clientSecret = System.getenv("EBAY_CLIENT_SECRET");
+        if (clientId == null || clientId.trim().isEmpty()
+                || clientSecret == null || clientSecret.trim().isEmpty()) {
+            throw new IOException("Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET to use eBay listing lookup.");
+        }
+
+        String credentials = clientId + ":" + clientSecret;
+        String basicAuth = Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
+        String tokenBody = "grant_type=client_credentials&scope="
+                + URLEncoder.encode("https://api.ebay.com/oauth/api_scope", "UTF-8");
+        HttpURLConnection tokenConnection = (HttpURLConnection) URI.create(
+                "https://api.ebay.com/identity/v1/oauth2/token").toURL().openConnection();
+        tokenConnection.setRequestMethod("POST");
+        tokenConnection.setConnectTimeout(10000);
+        tokenConnection.setReadTimeout(20000);
+        tokenConnection.setDoOutput(true);
+        tokenConnection.setRequestProperty("Authorization", "Basic " + basicAuth);
+        tokenConnection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        tokenConnection.setRequestProperty("Accept", "application/json");
+        try {
+            OutputStream tokenOutput = tokenConnection.getOutputStream();
+            try {
+                tokenOutput.write(tokenBody.getBytes(StandardCharsets.UTF_8));
+            } finally {
+                tokenOutput.close();
+            }
+            int tokenStatus = tokenConnection.getResponseCode();
+            String tokenResponse = readResponse(tokenConnection, tokenStatus);
+            if (tokenStatus < 200 || tokenStatus >= 300) {
+                throw new IOException("OAuth returned HTTP " + tokenStatus + ": " + safeStatusText(tokenResponse));
+            }
+            Matcher tokenMatcher = Pattern.compile("\"access_token\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+                    .matcher(tokenResponse);
+            if (!tokenMatcher.find()) {
+                throw new IOException("OAuth response did not contain an access token.");
+            }
+            return unescapeJson(tokenMatcher.group(1));
+        } finally {
+            tokenConnection.disconnect();
+        }
+    }
+
+    private ComparableResult searchComparablePrices(String accessToken, String title, String listingCondition,
+            String marketplace) throws IOException {
+        String marketplaceId = marketplace == null || marketplace.trim().isEmpty()
+                ? "EBAY_US" : marketplace.trim();
+        String url = "https://api.ebay.com/buy/browse/v1/item_summary/search?q="
+                + URLEncoder.encode(title, "UTF-8")
+                + "&limit=50&filter="
+                + URLEncoder.encode("buyingOptions:{FIXED_PRICE}", "UTF-8");
+        HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(20000);
+        connection.setRequestProperty("Authorization", "Bearer " + accessToken);
+        connection.setRequestProperty("X-EBAY-C-MARKETPLACE-ID", marketplaceId);
+        connection.setRequestProperty("Accept", "application/json");
+        try {
+            int status = connection.getResponseCode();
+            String response = readResponse(connection, status);
+            if (status < 200 || status >= 300) {
+                throw new IOException("Browse API returned HTTP " + status + ": " + safeStatusText(response));
+            }
+
+            String requestedCondition = classifyCondition(listingCondition);
+            boolean conditionMatched = !requestedCondition.isEmpty();
+            List<Double> prices = new ArrayList<Double>();
+            String currency = "";
+            for (String item : extractItemSummaries(response)) {
+                Matcher priceObject = Pattern.compile("\"price\"\\s*:\\s*\\{([^}]*)\\}").matcher(item);
+                Matcher itemConditionMatcher = Pattern.compile("\"condition\"\\s*:\\s*\"([^\"]*)\"").matcher(item);
+                if (!priceObject.find()) {
+                    continue;
+                }
+                String condition = itemConditionMatcher.find() ? itemConditionMatcher.group(1) : "";
+                if (conditionMatched && !requestedCondition.equals(classifyCondition(condition))) {
+                    continue;
+                }
+                String priceFields = priceObject.group(1);
+                Matcher valueMatcher = Pattern.compile("\"value\"\\s*:\\s*\"?([0-9]+(?:\\.[0-9]+)?)\"?")
+                        .matcher(priceFields);
+                Matcher currencyMatcher = Pattern.compile("\"currency\"\\s*:\\s*\"([A-Z]{3})\"")
+                        .matcher(priceFields);
+                if (!valueMatcher.find() || !currencyMatcher.find()) {
+                    continue;
+                }
+                String itemCurrency = currencyMatcher.group(1);
+                if (!currency.isEmpty() && !currency.equals(itemCurrency)) {
+                    continue;
+                }
+                try {
+                    double price = Double.parseDouble(valueMatcher.group(1));
+                    if (price > 0) {
+                        currency = itemCurrency;
+                        prices.add(Double.valueOf(price));
+                    }
+                } catch (NumberFormatException exception) {
+                    // Skip malformed prices while retaining other valid comparables.
+                }
+            }
+            if (prices.isEmpty()) {
+                return new ComparableResult(0, 0, currency, conditionMatched);
+            }
+            Collections.sort(prices);
+            int middle = prices.size() / 2;
+            double median = prices.size() % 2 == 0
+                    ? (prices.get(middle - 1).doubleValue() + prices.get(middle).doubleValue()) / 2
+                    : prices.get(middle).doubleValue();
+            return new ComparableResult(median, prices.size(), currency, conditionMatched);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private List<String> extractItemSummaries(String response) {
+        List<String> items = new ArrayList<String>();
+        int keyIndex = response.indexOf("\"itemSummaries\"");
+        if (keyIndex < 0) {
+            return items;
+        }
+        int arrayStart = response.indexOf('[', keyIndex);
+        if (arrayStart < 0) {
+            return items;
+        }
+        int objectDepth = 0;
+        int objectStart = -1;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = arrayStart + 1; i < response.length(); i++) {
+            char current = response.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (current == '\\') {
+                    escaped = true;
+                } else if (current == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (current == '"') {
+                inString = true;
+            } else if (current == '{') {
+                if (objectDepth == 0) {
+                    objectStart = i;
+                }
+                objectDepth++;
+            } else if (current == '}') {
+                objectDepth--;
+                if (objectDepth == 0 && objectStart >= 0) {
+                    items.add(response.substring(objectStart, i + 1));
+                    objectStart = -1;
+                }
+            } else if (current == ']' && objectDepth == 0) {
+                break;
+            }
+        }
+        return items;
+    }
+
+    private String readResponse(HttpURLConnection connection, int status) throws IOException {
+        InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        if (input == null) {
+            return "";
+        }
+        StringBuilder response = new StringBuilder();
+        BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+        String line;
+        while ((line = reader.readLine()) != null) {
+            response.append(line);
+        }
+        reader.close();
+        return response.toString();
     }
 
     private int addSignal(List<Signal> signals, String description, int points, boolean strong) {
@@ -638,6 +1431,27 @@ public class App extends JFrame {
         }
     }
 
+    private static final class ListingDetails {
+        private final String title;
+        private final String price;
+        private final String condition;
+        private final String seller;
+        private final String description;
+        private final String feedbackPercent;
+        private final String feedbackCount;
+
+        private ListingDetails(String title, String price, String condition, String seller,
+                String description, String feedbackPercent, String feedbackCount) {
+            this.title = title;
+            this.price = price;
+            this.condition = condition;
+            this.seller = seller;
+            this.description = description;
+            this.feedbackPercent = feedbackPercent;
+            this.feedbackCount = feedbackCount;
+        }
+    }
+
     private static final class Signal {
         private final String description;
         private final boolean strong;
@@ -645,6 +1459,20 @@ public class App extends JFrame {
         private Signal(String description, boolean strong) {
             this.description = description;
             this.strong = strong;
+        }
+    }
+
+    private static final class ComparableResult {
+        private final double median;
+        private final int count;
+        private final String currency;
+        private final boolean conditionMatched;
+
+        private ComparableResult(double median, int count, String currency, boolean conditionMatched) {
+            this.median = median;
+            this.count = count;
+            this.currency = currency;
+            this.conditionMatched = conditionMatched;
         }
     }
 

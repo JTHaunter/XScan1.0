@@ -1,6 +1,6 @@
 # Listing Lens
 
-Listing Lens is a small Java desktop app for screening eBay listing screenshots for common scam warning signs.
+Listing Lens is a Java desktop app that screens eBay listing screenshots for common warning signs.
 
 ## Run
 
@@ -13,11 +13,27 @@ java -cp bin App
 
 In VS Code, you can also run `App.java` from the Java editor.
 
-## Use
+## Screenshot extraction
 
 1. Select **Add screenshots** and choose one or more PNG, JPG, GIF, or BMP images.
-2. Listing Lens attempts local OCR with [Tesseract](https://tesseract-ocr.github.io/). Install Tesseract and make sure `tesseract` is on your PATH to enable automatic text extraction. Screenshots are not uploaded.
-3. Check and edit the extracted text. If Tesseract is unavailable, paste the listing text manually.
-4. Optionally enter the asking price, your estimate of the typical price, and seller feedback details, then select **Check listing**.
+2. Listing Lens uses local [Tesseract OCR](https://tesseract-ocr.github.io/) to read the screenshots. Install Tesseract and put `tesseract` on your PATH for automatic extraction.
+3. It attempts to fill in the product title, seller, price, condition text, seller feedback, and product description from the OCR. Review and correct the fields; OCR can miss or misread details. You can paste screenshot text manually when OCR is unavailable.
 
-The result is a transparent, rule-based risk screen. It looks for off-platform payment/contact requests, risky payment methods, suspicious links, urgency/deposit language, unusually low prices compared with your estimate, and seller feedback concerns. It does not access eBay, verify the item or seller, or determine authenticity. Treat results as prompts for further checks, and use eBay checkout and buyer protections.
+Screenshots are processed locally and are not uploaded.
+
+## eBay price research
+
+Paste an eBay listing URL and choose **Get listing details** to import the current title, seller name, price, condition, seller feedback, and available short description. This lookup requires an eBay developer application; set `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` in the environment used to launch the app. Optionally set `EBAY_MARKETPLACE_ID` (defaults to `EBAY_US`). Do not put credentials in source code or commit them. For example, set the variables in PowerShell before starting the app:
+
+```powershell
+$env:EBAY_CLIENT_ID = "your-app-client-id"
+$env:EBAY_CLIENT_SECRET = "your-app-client-secret"
+$env:EBAY_MARKETPLACE_ID = "EBAY_US"
+java -cp bin App
+```
+
+When you check a listing, the app sends the editable product title to eBay's Browse API and looks up up to 50 active, fixed-price listings. It reports the median asking price of listings whose condition matches the entered condition. This is a rough comparison, not a sold-price history or a reliable valuation; titles can match different models or bundles. eBay API access must be enabled for your developer application.
+
+## Assessment limits
+
+The URL lookup reports the condition declared in eBay listing metadata. Screenshot OCR can detect condition words, but the app does not visually judge wear, damage, or authenticity in product photos. The rule-based screen checks for off-platform payment/contact requests, risky payment methods, suspicious links, urgency/deposit language, description/condition clues, seller feedback concerns, and a low listing price relative to the eBay comparable median. It cannot verify the seller or item, determine authenticity, or guarantee safety. Confirm details on eBay and pay only through eBay checkout and buyer protections.
