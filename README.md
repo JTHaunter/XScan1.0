@@ -4,7 +4,16 @@ Listing Lens is a Java desktop app that screens eBay listing screenshots for com
 
 ## Run
 
-Requires Java 8 or later. From the project folder:
+Requires a **JDK** (not just a Java runtime); JDK 21 LTS is recommended. To compile from a VS Code PowerShell terminal, `javac` must be on PATH:
+
+```powershell
+java -version
+javac -version
+```
+
+If `javac` is not recognized, install a JDK such as [Eclipse Temurin 21](https://adoptium.net/temurin/releases/), enable the installer option to add Java to PATH, then restart VS Code. Installing Ollama does not install Java.
+
+From the project folder:
 
 ```powershell
 javac -d bin src\App.java
@@ -27,17 +36,20 @@ The app's image review uses [Ollama](https://ollama.com/) running on your comput
 3. Confirm the model is installed with `ollama list`. The app uses `qwen2.5vl:3b` by default; set `OLLAMA_MODEL` before launching if you want to use another Ollama vision model.
 4. Start the app using the commands below, then add screenshots and select **Check listing**. The visual review appears in **AI visual review (local)**.
 
+After checking, the **Listing summary** shows the detected product, seller, price, condition, seller feedback, description, price-research status, and visual review together. OCR and AI guesses should be checked against the screenshot.
+
 If Ollama is installed but the app cannot connect, start its service from another terminal with `ollama serve`. The first image review can take longer while the model loads. A vision model uses memory and may run slowly on computers without a capable GPU.
 
 The vision review describes visible condition clues and possible mismatch with the stated condition. It cannot confirm authenticity, detect hidden/internal defects, or prove that a listing is legitimate.
 
-## Screenshot text extraction
+## Screenshot analysis
 
 1. Select **Add screenshots** and choose one or more PNG, JPG, GIF, or BMP images.
-2. Listing Lens uses local [Tesseract OCR](https://tesseract-ocr.github.io/) to read the screenshots. Install Tesseract and put `tesseract` on your PATH for automatic extraction.
-3. It attempts to fill in the product title, seller, price, condition text, seller feedback, and product description from the OCR. Review and correct the fields; OCR can miss or misread details. You can paste screenshot text manually when OCR is unavailable.
+2. The app uses local [Tesseract OCR](https://tesseract-ocr.github.io/) in the background to help detect text fields and listing warning signs. Install Tesseract and put `tesseract` on your PATH for OCR. No raw OCR text box is needed.
+3. Paste the eBay listing URL and choose **Get listing details**. URL import requires the eBay API credentials described above. **Check listing** requires a successfully imported eBay URL.
+4. Review the imported and OCR-detected fields, then choose **Check listing** to run the local Ollama image review and listing checks.
 
-Text OCR is performed locally and does not require the vision model.
+OCR and image review are performed locally. Listing information is retrieved from eBay only when you use the listing URL or price research.
 
 ## eBay price research
 

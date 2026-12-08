@@ -4,6 +4,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Image;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -35,6 +36,7 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.Scrollable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
@@ -53,9 +55,10 @@ public class App extends JFrame {
 
     private final List<File> screenshots = new ArrayList<File>();
     private final JPanel previewPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
-    private final JTextArea listingText = new JTextArea(9, 36);
+    private final JTextArea ocrText = new JTextArea();
     private final JTextArea productDescription = new JTextArea(3, 24);
     private final JTextArea visionReport = new JTextArea(5, 24);
+    private final JTextArea resultsSummary = new JTextArea(8, 24);
     private final JTextField listingUrl = new JTextField();
     private final JTextField itemTitle = new JTextField();
     private final JTextField sellerName = new JTextField();
@@ -65,7 +68,7 @@ public class App extends JFrame {
     private final JTextField feedbackCount = new JTextField();
     private final JLabel imageCount = new JLabel("No screenshots added");
     private final JLabel ocrStatus = new JLabel("Images are processed on this computer.");
-    private final JLabel listingUrlStatus = new JLabel("URL lookup imports eBay listing details; it does not inspect photos with visual AI.");
+    private final JLabel listingUrlStatus = new JLabel("Required: import this listing before running the check.");
     private final JTextArea marketStatus = new JTextArea("Comparable prices will be researched when you check.", 2, 24);
     private final JLabel visionStatus = new JLabel("Local visual review runs with Ollama when screenshots are available.");
     private final JLabel verdictLabel = new JLabel("Waiting for listing details");
@@ -76,6 +79,7 @@ public class App extends JFrame {
     private final JButton addImagesButton = primaryButton("+  Add screenshots");
     private final JButton fetchListingButton = primaryButton("Get listing details");
     private int checkTasksRemaining;
+    private String loadedListingUrl = "";
 
     public App() {
         super("Listing Lens");
@@ -147,8 +151,10 @@ public class App extends JFrame {
     private JScrollPane buildWorkspace() {
         JPanel workspace = new JPanel();
         workspace.setBackground(CANVAS);
-        workspace.setBorder(BorderFactory.createEmptyBorder(30, 34, 28, 34));
+        workspace.setBorder(BorderFactory.createEmptyBorder(30, 28, 28, 28));
         workspace.setLayout(new BoxLayout(workspace, BoxLayout.Y_AXIS));
+        workspace.setMaximumSize(new Dimension(960, Integer.MAX_VALUE));
+        workspace.setAlignmentX(CENTER_ALIGNMENT);
 
         JPanel heading = new JPanel(new BorderLayout());
         heading.setOpaque(false);
@@ -175,7 +181,7 @@ public class App extends JFrame {
         JPanel urlLabels = new JPanel();
         urlLabels.setOpaque(false);
         urlLabels.setLayout(new BoxLayout(urlLabels, BoxLayout.Y_AXIS));
-        urlLabels.add(label("eBay listing URL (optional)", 13, INK, Font.BOLD));
+        urlLabels.add(label("eBay listing URL (required)", 13, INK, Font.BOLD));
         urlLabels.add(Box.createVerticalStrut(3));
         urlLabels.add(label("Import seller and seller-listed condition with your eBay API credentials.", 10, MUTED, Font.PLAIN));
         urlCard.add(urlLabels, BorderLayout.NORTH);
@@ -208,7 +214,7 @@ public class App extends JFrame {
         uploadLabels.setLayout(new BoxLayout(uploadLabels, BoxLayout.Y_AXIS));
         uploadLabels.add(label("Listing screenshots", 15, INK, Font.BOLD));
         uploadLabels.add(Box.createVerticalStrut(4));
-        uploadLabels.add(label("Local OCR reads listing text; product photos are not visually judged for wear or damage.", 12, MUTED, Font.PLAIN));
+        uploadLabels.add(label("Upload listing screenshots for local OCR and AI review of visible product condition.", 12, MUTED, Font.PLAIN));
         uploadTop.add(uploadLabels, BorderLayout.WEST);
         uploadTop.add(addImagesButton, BorderLayout.EAST);
         uploadCard.add(uploadTop, BorderLayout.NORTH);
@@ -235,51 +241,33 @@ public class App extends JFrame {
         workspace.add(uploadCard);
         workspace.add(Box.createVerticalStrut(16));
 
-        JPanel columns = new JPanel(new java.awt.GridLayout(1, 2, 16, 0));
-        columns.setOpaque(false);
-        columns.setPreferredSize(new Dimension(900, 760));
-        columns.setMinimumSize(new Dimension(700, 720));
-        columns.setMaximumSize(new Dimension(Integer.MAX_VALUE, 850));
-        columns.add(buildTextCard());
-        columns.add(buildEvidenceCard());
-        workspace.add(columns);
+        JPanel detailsCard = buildEvidenceCard();
+        detailsCard.setAlignmentX(LEFT_ALIGNMENT);
+        detailsCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 900));
+        workspace.add(detailsCard);
         workspace.add(Box.createVerticalStrut(14));
 
         JLabel disclaimer = label("This is a screening aid, not a guarantee. Confirm details on eBay and pay only through eBay checkout.", 11, MUTED, Font.PLAIN);
         disclaimer.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 0));
         workspace.add(disclaimer);
+        Dimension workspacePreferred = workspace.getPreferredSize();
+        workspace.setPreferredSize(new Dimension(960, workspacePreferred.height));
 
-        JScrollPane scroll = new JScrollPane(workspace);
+        JPanel centeredWorkspace = new CenteredPanel(new java.awt.GridBagLayout());
+        centeredWorkspace.setBackground(CANVAS);
+        java.awt.GridBagConstraints workspaceConstraints = new java.awt.GridBagConstraints();
+        workspaceConstraints.gridx = 0;
+        workspaceConstraints.gridy = 0;
+        workspaceConstraints.weightx = 1.0;
+        workspaceConstraints.anchor = java.awt.GridBagConstraints.NORTH;
+        workspaceConstraints.fill = java.awt.GridBagConstraints.NONE;
+        centeredWorkspace.add(workspace, workspaceConstraints);
+
+        JScrollPane scroll = new JScrollPane(centeredWorkspace);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getViewport().setBackground(CANVAS);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         return scroll;
-    }
-
-    private JPanel buildTextCard() {
-        JPanel panel = card();
-        panel.setLayout(new BorderLayout(0, 12));
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(LINE),
-                BorderFactory.createEmptyBorder(18, 18, 16, 18)));
-        JPanel heading = new JPanel();
-        heading.setOpaque(false);
-        heading.setLayout(new BoxLayout(heading, BoxLayout.Y_AXIS));
-        heading.add(label("Screenshot text", 15, INK, Font.BOLD));
-        heading.add(Box.createVerticalStrut(5));
-        heading.add(label("Raw local OCR. Review or paste text if OCR misses anything.", 11, MUTED, Font.PLAIN));
-        panel.add(heading, BorderLayout.NORTH);
-
-        listingText.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        listingText.setForeground(INK);
-        listingText.setLineWrap(true);
-        listingText.setWrapStyleWord(true);
-        listingText.setBorder(BorderFactory.createEmptyBorder(11, 12, 11, 12));
-        JScrollPane textScroll = new JScrollPane(listingText);
-        textScroll.setBorder(BorderFactory.createLineBorder(LINE));
-        panel.add(textScroll, BorderLayout.CENTER);
-        panel.add(label("Tip: include the title, description, seller details and payment instructions.", 10, MUTED, Font.PLAIN), BorderLayout.SOUTH);
-        return panel;
     }
 
     private JPanel buildEvidenceCard() {
@@ -375,6 +363,24 @@ public class App extends JFrame {
         panel.add(verdictCard);
         panel.add(Box.createVerticalStrut(11));
 
+        panel.add(label("LISTING SUMMARY", 10, MUTED, Font.BOLD));
+        panel.add(Box.createVerticalStrut(5));
+        resultsSummary.setEditable(false);
+        resultsSummary.setLineWrap(true);
+        resultsSummary.setWrapStyleWord(true);
+        resultsSummary.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        resultsSummary.setForeground(INK);
+        resultsSummary.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        JScrollPane summaryScroll = new JScrollPane(resultsSummary);
+        summaryScroll.setBorder(BorderFactory.createLineBorder(LINE));
+        summaryScroll.setAlignmentX(LEFT_ALIGNMENT);
+        summaryScroll.setPreferredSize(new Dimension(200, 150));
+        summaryScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 150));
+        panel.add(summaryScroll);
+        panel.add(Box.createVerticalStrut(10));
+
+        panel.add(label("WARNING SIGNS", 10, MUTED, Font.BOLD));
+        panel.add(Box.createVerticalStrut(4));
         signalList.setOpaque(false);
         signalList.setLayout(new BoxLayout(signalList, BoxLayout.Y_AXIS));
         signalList.add(label("Signals will appear here after the check.", 11, MUTED, Font.PLAIN));
@@ -417,23 +423,17 @@ public class App extends JFrame {
         if (screenshots.isEmpty()) {
             return;
         }
-        listingText.setText("");
-        itemTitle.setText("");
-        sellerName.setText("");
-        askingPrice.setText("");
-        itemCondition.setText("");
-        productDescription.setText("");
+        ocrText.setText("");
         visionReport.setText("");
         visionStatus.setText("Waiting for local visual review...");
-        feedbackPercent.setText("");
-        feedbackCount.setText("");
+        resultsSummary.setText("");
         marketStatus.setText("Comparable prices will be researched when you check.");
         verdictLabel.setText("Waiting for listing details");
         scoreLabel.setText("--");
         scoreLabel.setForeground(INK);
         setVerdictStyle(new Color(243, 246, 250));
         List<Signal> waiting = new ArrayList<Signal>();
-        waiting.add(new Signal("Run a new check after reviewing the listing text.", false));
+        waiting.add(new Signal("Click Check listing to review the screenshots and imported listing details.", false));
         showSignals(waiting);
         ocrStatus.setText("Reading screenshots locally...");
         addImagesButton.setEnabled(false);
@@ -451,13 +451,13 @@ public class App extends JFrame {
             protected void done() {
                 try {
                     OcrResult result = get();
-                    listingText.setText(result.text);
-                    listingText.setCaretPosition(0);
+                    ocrText.setText(result.text);
                     populateDetectedFields(result.text);
+                    updateResultsSummary();
                     ocrStatus.setText(result.status);
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
-                    ocrStatus.setText("OCR was interrupted. Paste listing text below to continue.");
+                    ocrStatus.setText("OCR was interrupted. The required eBay listing import is still available.");
                 } catch (java.util.concurrent.ExecutionException exception) {
                     Throwable cause = exception.getCause();
                     String message = cause == null ? exception.getMessage() : cause.getMessage();
@@ -498,27 +498,41 @@ public class App extends JFrame {
 
     private void fetchListingFromUrl() {
         String input = listingUrl.getText().trim();
+        loadedListingUrl = "";
         final String itemId;
         try {
             itemId = extractEbayItemId(input);
         } catch (IllegalArgumentException exception) {
             listingUrlStatus.setText(exception.getMessage());
+            JOptionPane.showMessageDialog(this, exception.getMessage(),
+                    "eBay listing URL needed", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         String clientId = System.getenv("EBAY_CLIENT_ID");
         String clientSecret = System.getenv("EBAY_CLIENT_SECRET");
         if (clientId == null || clientId.trim().isEmpty()
                 || clientSecret == null || clientSecret.trim().isEmpty()) {
-            listingUrlStatus.setText("Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET to import listing details.");
+            String message = "eBay listing import needs developer API credentials.\n\n"
+                    + "Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET in the terminal that launches this app, "
+                    + "then restart it. See README.md for setup.";
+            listingUrlStatus.setText("eBay API credentials are missing. See README.md for setup.");
+            JOptionPane.showMessageDialog(this, message,
+                    "eBay API credentials required", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
 
+        itemTitle.setText("");
+        sellerName.setText("");
+        askingPrice.setText("");
+        itemCondition.setText("");
+        productDescription.setText("");
+        feedbackPercent.setText("");
+        feedbackCount.setText("");
+        updateResultsSummary();
         listingUrlStatus.setText("Loading listing details from eBay...");
         fetchListingButton.setEnabled(false);
         addImagesButton.setEnabled(false);
         analyzeButton.setEnabled(false);
-        fetchListingButton.setEnabled(false);
-        addImagesButton.setEnabled(false);
         new SwingWorker<ListingDetails, Void>() {
             @Override
             protected ListingDetails doInBackground() throws Exception {
@@ -550,6 +564,8 @@ public class App extends JFrame {
                     if (!details.feedbackCount.isEmpty()) {
                         feedbackCount.setText(details.feedbackCount);
                     }
+                    loadedListingUrl = input;
+                    updateResultsSummary();
                     listingUrlStatus.setText("Imported listing metadata from eBay. Condition is seller-reported, not image-verified.");
                     if (details.title.isEmpty() || details.seller.isEmpty() || details.price.isEmpty()
                             || details.condition.isEmpty()) {
@@ -561,7 +577,10 @@ public class App extends JFrame {
                 } catch (java.util.concurrent.ExecutionException exception) {
                     Throwable cause = exception.getCause();
                     String message = cause == null ? exception.getMessage() : cause.getMessage();
-                    listingUrlStatus.setText("eBay listing import failed: " + safeStatusText(message));
+                    String error = "eBay listing import failed: " + safeStatusText(message);
+                    listingUrlStatus.setText(error);
+                    JOptionPane.showMessageDialog(App.this, error,
+                            "Could not import listing", JOptionPane.ERROR_MESSAGE);
                 } finally {
                     fetchListingButton.setEnabled(true);
                     addImagesButton.setEnabled(true);
@@ -765,11 +784,11 @@ public class App extends JFrame {
         }
         String status;
         if (failures.length() == 0) {
-            status = "Text extracted on this computer. Review it before checking.";
+            status = "Screenshot text extracted locally for automatic checks.";
         } else if (text.length() == 0) {
-            status = "OCR unavailable. Install Tesseract or paste the listing text below.";
+            status = "OCR unavailable. eBay listing details can still be imported from the required URL.";
         } else {
-            status = "Some images could not be read; review the text and add missing details.";
+            status = "Some screenshot text could not be read; verify the detected fields.";
         }
         if (failures.length() > 0) {
             status += " Details: " + failures.toString();
@@ -778,8 +797,24 @@ public class App extends JFrame {
     }
 
     private void analyzeListing(ActionEvent event) {
-        populateDetectedFields(listingText.getText());
-        String text = listingText.getText().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String currentUrl = listingUrl.getText().trim();
+        try {
+            extractEbayItemId(currentUrl);
+        } catch (IllegalArgumentException exception) {
+            listingUrlStatus.setText(exception.getMessage());
+            JOptionPane.showMessageDialog(this, exception.getMessage(),
+                    "eBay listing URL required", JOptionPane.WARNING_MESSAGE);
+            listingUrl.requestFocusInWindow();
+            return;
+        }
+        if (!currentUrl.equals(loadedListingUrl)) {
+            String message = "Click Get listing details and wait for the eBay import to finish before checking this listing.";
+            JOptionPane.showMessageDialog(this, message,
+                    "Import the required eBay listing first", JOptionPane.INFORMATION_MESSAGE);
+            fetchListingButton.requestFocusInWindow();
+            return;
+        }
+        String text = ocrText.getText().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
         boolean hasEvidence = !text.isEmpty()
                 || !screenshots.isEmpty()
                 || !itemTitle.getText().trim().isEmpty()
@@ -787,6 +822,7 @@ public class App extends JFrame {
                 || !itemCondition.getText().trim().isEmpty()
                 || !sellerName.getText().trim().isEmpty()
                 || !productDescription.getText().trim().isEmpty()
+                || !loadedListingUrl.isEmpty()
                 || !feedbackPercent.getText().trim().isEmpty()
                 || !feedbackCount.getText().trim().isEmpty();
         if (!hasEvidence) {
@@ -795,7 +831,7 @@ public class App extends JFrame {
             scoreLabel.setForeground(MUTED);
             setVerdictStyle(new Color(243, 246, 250));
             List<Signal> missing = new ArrayList<Signal>();
-            missing.add(new Signal("Add readable listing text or seller/price details before running a check.", false));
+            missing.add(new Signal("Add listing screenshots or make sure the eBay listing details were imported.", false));
             showSignals(missing);
             return;
         }
@@ -865,13 +901,16 @@ public class App extends JFrame {
                     try {
                         visionReport.setText(get().toDisplayText());
                         visionStatus.setText("Local vision review complete. Treat it as a visual clue, not proof.");
+                        updateResultsSummary();
                     } catch (InterruptedException exception) {
                         Thread.currentThread().interrupt();
                         visionStatus.setText("Local vision review was interrupted.");
+                        updateResultsSummary();
                     } catch (java.util.concurrent.ExecutionException exception) {
                         Throwable cause = exception.getCause();
                         String message = cause == null ? exception.getMessage() : cause.getMessage();
                         visionStatus.setText("Local vision review failed: " + safeStatusText(message));
+                        updateResultsSummary();
                     } finally {
                         finishCheckTask();
                     }
@@ -932,6 +971,51 @@ public class App extends JFrame {
             fetchListingButton.setEnabled(true);
             addImagesButton.setEnabled(true);
         }
+    }
+
+    private void updateResultsSummary() {
+        StringBuilder summary = new StringBuilder();
+        appendSummaryLine(summary, "Product", itemTitle.getText());
+        appendSummaryLine(summary, "Seller", sellerName.getText());
+        appendSummaryLine(summary, "Listing price", askingPrice.getText());
+        appendSummaryLine(summary, "Condition", itemCondition.getText());
+
+        String feedback = feedbackPercent.getText().trim();
+        String feedbackTotal = feedbackCount.getText().trim();
+        if (!feedback.isEmpty() || !feedbackTotal.isEmpty()) {
+            StringBuilder sellerFeedback = new StringBuilder();
+            if (!feedback.isEmpty()) {
+                sellerFeedback.append(feedback).append("% positive");
+            }
+            if (!feedbackTotal.isEmpty()) {
+                if (sellerFeedback.length() > 0) {
+                    sellerFeedback.append("; ");
+                }
+                sellerFeedback.append(feedbackTotal).append(" ratings");
+            }
+            appendSummaryLine(summary, "Seller feedback", sellerFeedback.toString());
+        } else {
+            appendSummaryLine(summary, "Seller feedback", "");
+        }
+
+        appendSummaryLine(summary, "Description", productDescription.getText());
+        appendSummaryLine(summary, "Price research", marketStatus.getText());
+        appendSummaryLine(summary, "Visual review", visionReport.getText().trim().isEmpty()
+                ? visionStatus.getText() : visionReport.getText());
+        if (!listingUrl.getText().trim().isEmpty()) {
+            appendSummaryLine(summary, "eBay URL", listingUrl.getText());
+        }
+        resultsSummary.setText(summary.toString().trim());
+        resultsSummary.setCaretPosition(0);
+    }
+
+    private void appendSummaryLine(StringBuilder summary, String label, String value) {
+        if (summary.length() > 0) {
+            summary.append("\n\n");
+        }
+        summary.append(label).append(": ");
+        String cleaned = value == null ? "" : value.trim();
+        summary.append(cleaned.isEmpty() ? "Not detected" : cleaned);
     }
 
     private VisionReview reviewImagesWithOllama(List<File> files, String title, String description,
@@ -1043,6 +1127,7 @@ public class App extends JFrame {
     }
 
     private void showAssessment(String text, Double ask, Double percent, Double count, Double typical) {
+        updateResultsSummary();
         List<Signal> signals = new ArrayList<Signal>();
         int risk = 0;
         if (containsAny(text, "pay outside ebay", "outside of ebay", "off ebay", "outside ebay",
@@ -1608,6 +1693,38 @@ public class App extends JFrame {
         button.setBorder(BorderFactory.createEmptyBorder(11, 15, 11, 15));
         button.setCursor(new java.awt.Cursor(java.awt.Cursor.HAND_CURSOR));
         return button;
+    }
+
+    private static final class CenteredPanel extends JPanel implements Scrollable {
+        private CenteredPanel(java.awt.LayoutManager layout) {
+            super(layout);
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(16, (orientation == javax.swing.SwingConstants.VERTICAL
+                    ? visibleRect.height : visibleRect.width) - 16);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
     }
 
     private static final class OcrResult {
